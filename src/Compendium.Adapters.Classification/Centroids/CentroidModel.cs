@@ -93,6 +93,11 @@ public sealed record CentroidModel
             return Invalid("it has no centroids");
         }
 
+        if (Complexity.Any(c => c is null) || Needs.Any(n => n is null))
+        {
+            return Invalid("it has a null centroid");
+        }
+
         foreach (var complexity in Enum.GetValues<RequestComplexity>())
         {
             var count = Complexity.Count(c => c.Complexity == complexity);

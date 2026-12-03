@@ -23,10 +23,11 @@ public class CorpusAccuracyTests
     private const double MinAccuracy = 0.60;
 
     /// <summary>
-    /// The share of held-out messages whose needs must be exactly right (all four needs, present and absent): 25 %.
-    /// Measured: 13 of 44 (29.5 %).
+    /// The share of the held-out messages having a need in which it must be detected: 30 %, where a classifier that
+    /// never detects it gets 0. Measured: code 3/8, math 4/7, web_search 2/6, writing 3/9. The precision of each need
+    /// must also beat its share of the held-out messages, which is what a classifier always detecting it gets.
     /// </summary>
-    private const double MinNeedsExactMatch = 0.25;
+    private const double MinNeedRecall = 0.30;
 
     private readonly ITestOutputHelper _output;
 
@@ -61,6 +62,8 @@ public class CorpusAccuracyTests
         var right = 0;
         var needsRight = 0;
         var belowMargin = 0;
+        var needs = RequestCorpus.All.SelectMany(e => e.Needs).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var detections = needs.ToDictionary(n => n, _ => (TruePositives: 0, FalsePositives: 0, FalseNegatives: 0), StringComparer.Ordinal);
         var confusion = new Dictionary<(RequestComplexity Expected, RequestComplexity Actual), int>();
         foreach (var entry in RequestCorpus.Test)
         {
@@ -71,6 +74,16 @@ public class CorpusAccuracyTests
             right += classification.Complexity == entry.Complexity ? 1 : 0;
             needsRight += classification.Needs.SequenceEqual(entry.Needs.Order(StringComparer.Ordinal)) ? 1 : 0;
             belowMargin += classification.Margin < RequestClassifierOptions.DefaultMarginThreshold ? 1 : 0;
+            foreach (var need in needs)
+            {
+                var (expected, actual) = (entry.Needs.Contains(need), classification.Needs.Contains(need));
+                var (truePositives, falsePositives, falseNegatives) = detections[need];
+                detections[need] = (
+                    truePositives + (expected && actual ? 1 : 0),
+                    falsePositives + (!expected && actual ? 1 : 0),
+                    falseNegatives + (expected && !actual ? 1 : 0));
+            }
+
             var key = (entry.Complexity, classification.Complexity);
             confusion[key] = confusion.GetValueOrDefault(key) + 1;
         }
@@ -85,7 +98,20 @@ public class CorpusAccuracyTests
             _output.WriteLine($"  expected {expected}, got {actual}: {count}");
         }
 
+        foreach (var (need, (truePositives, falsePositives, falseNegatives)) in detections)
+        {
+            _output.WriteLine($"  need {need}: precision {truePositives}/{truePositives + falsePositives}, " +
+                              $"recall {truePositives}/{truePositives + falseNegatives}");
+        }
+
         accuracy.Should().BeGreaterThanOrEqualTo(MinAccuracy);
-        needsExact.Should().BeGreaterThanOrEqualTo(MinNeedsExactMatch);
+        foreach (var (need, (truePositives, falsePositives, falseNegatives)) in detections)
+        {
+            var precision = truePositives + falsePositives == 0 ? 0 : (double)truePositives / (truePositives + falsePositives);
+            var recall = (double)truePositives / (truePositives + falseNegatives);
+            var prevalence = (double)(truePositives + falseNegatives) / total;
+            precision.Should().BeGreaterThan(prevalence, $"the precision of the need {need}");
+            recall.Should().BeGreaterThanOrEqualTo(MinNeedRecall, $"the recall of the need {need}");
+        }
     }
 }

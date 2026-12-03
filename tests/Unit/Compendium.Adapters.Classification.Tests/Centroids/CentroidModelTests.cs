@@ -50,6 +50,8 @@ public class CentroidModelTests
             { "repeated class", model with { Complexity = [.. complexity, complexity[0]] } },
             { "null centroids", model with { Complexity = null! } },
             { "null needs", model with { Needs = null! } },
+            { "null class centroid", model with { Complexity = [null!, complexity[1], complexity[2]] } },
+            { "null need centroids", model with { Needs = [model.Needs[0], null!] } },
             { "repeated need", model with { Needs = [model.Needs[0], model.Needs[0]] } },
             { "blank need", model with { Needs = [model.Needs[0] with { Need = "" }] } },
             { "short vector", model with { Complexity = [complexity[0] with { Vector = [1, 0] }, complexity[1], complexity[2]] } },
@@ -66,6 +68,14 @@ public class CentroidModelTests
         valid.IsFailure.Should().BeTrue(reason);
         valid.Error.Code.Should().Be("AI.InvalidRequest");
         CentroidModel.Parse(model.ToJson()).IsFailure.Should().BeTrue(reason);
+    }
+
+    [Fact]
+    public void Validate_NoDimensions_IsRefusedForThatReason()
+    {
+        var valid = (EmbeddingRequestClassifierTests.AxisModel() with { Dimensions = 0 }).Validate();
+
+        valid.Error.Message.Should().Contain("dimensions 0 is below 1");
     }
 
     [Fact]
