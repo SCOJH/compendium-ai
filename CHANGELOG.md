@@ -9,6 +9,29 @@ follow the `v*` tags. Earlier versions are described in the generated notes of t
 
 ### Added
 
+- **Compendium.Abstractions.AI: `IRequestClassifier`, the port of request classification.** `ClassifyAsync`
+  takes a `ClassificationRequest` (`Message`, a short `Context` of previous turns, `TenantId` / `UserId` passed to the
+  provider) and returns `Result<RequestClassification>`: `Complexity` (`Simple` / `Standard` / `Complex`, serialized by
+  name), `Confidence` (0 to 1), `Margin` (the best class's score minus the second, when the stage has one), `Needs`,
+  `Stage` (`Embeddings` / `Model`), `Provider` and `Model`. New error `AIErrors.ClassificationFailed`
+  (`AI.ClassificationFailed`). (CLS-02)
+- **Compendium.Adapters.Classification (new package): an `IRequestClassifier` over the registered `IAIProvider`s, no
+  HTTP of its own.** `EmbeddingRequestClassifier` embeds the message (cut to `MaxInputCharacters`, 2048) once with the
+  centroids' embedding model and takes the nearest centroid by cosine; `Margin` is the gap between the two best,
+  `Confidence` a softmax of the similarities (temperature 0.05), and a need is detected when the message is nearer the
+  centroid of the examples with it than of those without. `CentroidTrainer` learns the centroids from labelled requests
+  (embedded by batches) into a `CentroidModel`, saved and read as JSON and validated (one centroid per class, distinct
+  needs, finite non-zero vectors of the model's dimensions). `ModelRequestClassifier` asks a chat model for a structured
+  answer on a closed enum (`request_classification` JSON Schema, in the prompt when the provider does not constrain it;
+  temperature 0, 64 tokens, the last 4 turns of the context) and reads it strictly. `CascadingRequestClassifier` keeps
+  the embeddings' answer at or above `MarginThreshold` (0.10) and asks the model below it; the primary's failure is
+  returned without asking the fallback. A provider's error comes back as it came, an unreadable answer is
+  `AI.ClassificationFailed`, an empty message `AI.InvalidRequest`. `AddCompendiumRequestClassifier(IConfiguration |
+  Action<RequestClassifierOptions>)` registers it (`RequestClassifier` section: `CentroidsPath` required,
+  `EmbeddingProvider` / `FallbackProvider` by `ProviderId`, `Embedding`, `MarginThreshold`, `Fallback` with its `Model`
+  required — none assumed), validated on start. The unit tests hold a fixed labelled corpus (133 requests, English and
+  French) with a written precision, and a latency bench of the embeddings stage (p95 at most 50 ms, embeddings replayed).
+  The release packs 18 packages (its check, at least 17, still holds). (CLS-02)
 - **Compendium.Adapters.ZeroEntropy (new package): an `IReranker` over ZeroEntropy's rerank API,
   `POST /v1/models/rerank`.** `AddCompendiumZeroEntropyReranker(IConfiguration | Action<ZeroEntropyRerankerOptions>)`
   registers it (`ZeroEntropyReranker` section: `BaseUrl` `https://api.zeroentropy.dev/v1` — `EuBaseUrl` for the EU

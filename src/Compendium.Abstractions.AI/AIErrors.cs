@@ -128,4 +128,10 @@ public static class AIErrors
     /// </summary>
     public static Error InvalidQuery(string reason) =>
         Error.Validation($"{Prefix}.InvalidQuery", reason);
+
+    /// <summary>
+    /// A request classifier could not classify the request (an unreadable answer, an embedding that does not fit).
+    /// </summary>
+    public static Error ClassificationFailed(string reason) =>
+        Error.Failure($"{Prefix}.ClassificationFailed", $"Request classification failed: {reason}.");
 }
