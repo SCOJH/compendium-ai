@@ -15,10 +15,11 @@ repository, so a change to the abstraction and its adapters ships as **one atomi
 
 | Package | Description |
 |---|---|
-| `Compendium.Abstractions.AI` | Provider-agnostic AI/LLM abstractions: `IAIProvider`, `IPromptRegistry`, `IContextBuilder`, `IReranker`, agent primitives. |
+| `Compendium.Abstractions.AI` | Provider-agnostic AI/LLM abstractions: `IAIProvider`, `IPromptRegistry`, `IContextBuilder`, `IReranker`, `IRequestClassifier`, agent primitives. |
 | `Compendium.Adapters.Anthropic` | Anthropic Messages API (Claude family) — streaming SSE, error mapping, prompt caching. |
 | `Compendium.Adapters.AzureOpenAI` | Azure OpenAI Service — Entra ID / DefaultAzureCredential and API-key auth. |
 | `Compendium.Adapters.Bedrock` | AWS Bedrock via the unified Converse API — Claude, Llama, Mistral, Nova, Titan, Cohere Embed. |
+| `Compendium.Adapters.Classification` | An `IRequestClassifier` over the registered providers — embeddings and learnt centroids, a small chat model in structured output below a margin. No HTTP of its own. |
 | `Compendium.Adapters.Cohere` | Cohere's Rerank API (`/v2/rerank`) — an `IReranker`, batched and bounded in flight. |
 | `Compendium.Adapters.DeepSeek` | DeepSeek direct API (OpenAI-compatible) — chat + reasoning models. |
 | `Compendium.Adapters.Gemini` | Google Gemini REST API — chat, streaming, tools, embeddings. |
@@ -161,7 +162,7 @@ guide wants the word "json" and an example in the prompt; without them the answe
 
 ## Releasing
 
-Push a tag `v*` (e.g. `v1.1.0-preview.2`). The Release workflow packs all 17 packages and publishes to
+Push a tag `v*` (e.g. `v1.1.0-preview.2`). The Release workflow packs all 18 packages and publishes to
 GitHub Packages (primary feed), then to nuget.org (Trusted Publishing, or `NUGET_API_KEY`): with neither
 credential that step fails the run, after the GitHub Packages push.
 

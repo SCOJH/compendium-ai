@@ -212,6 +212,18 @@ public class AIErrorsTests
     }
 
     [Fact]
+    public void ClassificationFailed_ShouldReturnFailureErrorWithReason()
+    {
+        // Act
+        var error = AIErrors.ClassificationFailed("no known complexity");
+
+        // Assert
+        error.Code.Should().Be("AI.ClassificationFailed");
+        error.Message.Should().Be("Request classification failed: no known complexity.");
+        error.Type.Should().Be(ErrorType.Failure);
+    }
+
+    [Fact]
     public void InvalidQuery_ShouldReturnValidationError()
     {
         // Act
