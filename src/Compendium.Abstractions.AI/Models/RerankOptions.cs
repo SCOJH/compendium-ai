@@ -26,4 +26,10 @@ public sealed record RerankOptions
     /// Gets a value indicating whether the reranked documents should be returned with their original text.
     /// </summary>
     public bool ReturnDocuments { get; init; }
+
+    /// <summary>
+    /// Gets an optional natural-language instruction on what makes a document relevant (a domain, a preference, a
+    /// format), for rerankers that follow one. An implementation whose provider follows none ignores it.
+    /// </summary>
+    public string? Instruction { get; init; }
 }

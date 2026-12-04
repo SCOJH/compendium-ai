@@ -19,6 +19,7 @@ public sealed class RerankOptionsTests
         options.Model.Should().BeNull();
         options.TopN.Should().BeNull();
         options.ReturnDocuments.Should().BeFalse();
+        options.Instruction.Should().BeNull();
     }
 
     [Fact]

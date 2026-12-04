@@ -124,6 +124,12 @@ public static class AIErrors
         Error.Failure($"{Prefix}.RerankFailed", $"Rerank operation failed: {reason}.");
 
     /// <summary>
+    /// The request is larger than the provider takes (a document, a batch or the whole request).
+    /// </summary>
+    public static Error RequestTooLarge(string reason) =>
+        Error.Validation($"{Prefix}.RequestTooLarge", reason);
+
+    /// <summary>
     /// The query supplied to a rerank or retrieval operation is invalid (e.g. empty or whitespace).
     /// </summary>
     public static Error InvalidQuery(string reason) =>
