@@ -212,6 +212,18 @@ public class AIErrorsTests
     }
 
     [Fact]
+    public void RequestTooLarge_ShouldReturnValidationErrorWithReason()
+    {
+        // Act
+        var error = AIErrors.RequestTooLarge("document 3 is 6000000 bytes");
+
+        // Assert
+        error.Code.Should().Be("AI.RequestTooLarge");
+        error.Message.Should().Be("document 3 is 6000000 bytes");
+        error.Type.Should().Be(ErrorType.Validation);
+    }
+
+    [Fact]
     public void InvalidQuery_ShouldReturnValidationError()
     {
         // Act

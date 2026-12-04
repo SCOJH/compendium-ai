@@ -30,4 +30,26 @@ public interface IReranker
         IReadOnlyList<string> documents,
         RerankOptions opts,
         CancellationToken ct);
+
+    /// <summary>
+    /// Reranks as <see cref="RerankAsync"/> does, and reports what the provider counted for the call, for cost
+    /// accounting. The default implementation reports no usage (<see cref="RerankResult.Usage"/> is
+    /// <see langword="null"/>); implementations whose provider reports it override this method.
+    /// </summary>
+    /// <param name="query">The query used to score document relevance.</param>
+    /// <param name="documents">The candidate documents to rerank.</param>
+    /// <param name="opts">Options controlling model selection, top-N truncation, and whether to echo documents back.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A result containing the reranked documents and the usage of the call, or an error.</returns>
+    async Task<Result<RerankResult>> RerankWithUsageAsync(
+        string query,
+        IReadOnlyList<string> documents,
+        RerankOptions opts,
+        CancellationToken ct)
+    {
+        var ranked = await RerankAsync(query, documents, opts, ct);
+        return ranked.IsSuccess
+            ? Result.Success(new RerankResult { Documents = ranked.Value })
+            : Result.Failure<RerankResult>(ranked.Error);
+    }
 }

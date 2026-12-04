@@ -4,7 +4,7 @@ Provider-agnostic AI/LLM abstractions for the Compendium framework:
 
 - `IAIProvider` — completions, streaming, embeddings against any provider.
 - `IPromptRegistry` / `IContextBuilder` — prompt and context management.
-- `IReranker` — document reranking.
+- `IReranker` — document reranking; `RerankWithUsageAsync` adds what the provider counted (`RerankUsage`), for cost accounting.
 - Agent primitives (`IAgent`, `IAgentToolRegistry`, request/turn/tool models).
 - Native tool calls: `ToolCall`, `Message.ToolCalls` / `Message.ToolCallId`, and the calls read back in
   `CompletionResponse.ToolCalls` / `CompletionChunk.ToolCalls` (final chunk). All optional; an adapter that does not

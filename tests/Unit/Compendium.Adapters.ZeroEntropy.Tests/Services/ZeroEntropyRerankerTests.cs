@@ -107,6 +107,100 @@ public class ZeroEntropyRerankerTests
     }
 
     [Fact]
+    public async Task RerankAsync_AnInstruction_IsSentBeforeTheQuery()
+    {
+        var (sut, handler) = Create();
+        var bodies = Capture(handler, Answer((0, 0.9)));
+
+        await sut.RerankAsync("q", ["a"], new RerankOptions { Instruction = " Prefer recent sources. " }, CancellationToken.None);
+
+        bodies.Single().Should().Be(
+            """{"model":"zerank-2","query":"Prefer recent sources.\n\nq","documents":["a"]}""");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task RerankAsync_NoInstruction_SendsTheQueryAlone(string? instruction)
+    {
+        var (sut, handler) = Create();
+        var bodies = Capture(handler, Answer((0, 0.9)));
+
+        await sut.RerankAsync("q", ["a"], new RerankOptions { Instruction = instruction }, CancellationToken.None);
+
+        JsonDocument.Parse(bodies.Single()).RootElement.GetProperty("query").GetString().Should().Be("q");
+    }
+
+    [Fact]
+    public async Task RerankAsync_TheInstruction_CountsInTheBatchBytes()
+    {
+        // 150 + "q" (1) + "x" (1) = 152 bytes fits 160; with "abcdefgh\n\n" before the query it is 162 and does not.
+        var (sut, handler) = Create(o => o.MaxBatchBytes = 160);
+        var sent = Scored(handler, _ => 0.5);
+
+        var result = await sut.RerankAsync("q", ["x"], new RerankOptions { Instruction = "abcdefgh" }, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RequestTooLarge");
+        sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RerankWithUsageAsync_ReportsZeroEntropysCounts_SummedOverTheBatches()
+    {
+        var (sut, handler) = Create(o => o.MaxBatchSize = 2);
+        handler.When(HttpMethod.Post, RerankUrl).Respond(req =>
+        {
+            var count = JsonDocument.Parse(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult())
+                .RootElement.GetProperty("documents").GetArrayLength();
+            return Json(HttpStatusCode.OK, Answer(Enumerable.Range(0, count).Select(i => (i, 0.5)).ToArray()));
+        });
+
+        var result = await sut.RerankWithUsageAsync("q", ["a", "b", "c"], new RerankOptions { Model = "zerank-1" }, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Documents.Select(d => d.Index).Should().Equal(0, 1, 2);
+        result.Value.Usage.Should().Be(new RerankUsage { Model = "zerank-1", Requests = 2, Tokens = 512, Bytes = 2048 });
+    }
+
+    [Fact]
+    public async Task RerankWithUsageAsync_ABatchWithoutItsCounts_ReportsThemUnknown()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+            Json(HttpStatusCode.OK, """{"results":[{"index":0,"relevance_score":0.5}]}"""));
+
+        var result = await sut.RerankWithUsageAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Value.Usage.Should().Be(new RerankUsage { Model = "zerank-2", Requests = 1, Tokens = null, Bytes = null });
+    }
+
+    [Fact]
+    public async Task RerankWithUsageAsync_NoDocuments_ReportsNoRequest()
+    {
+        var (sut, _) = Create();
+
+        var result = await sut.RerankWithUsageAsync("q", [], All, CancellationToken.None);
+
+        result.Value.Documents.Should().BeEmpty();
+        result.Value.Usage.Should().Be(new RerankUsage { Model = "zerank-2", Requests = 0, Tokens = 0, Bytes = 0 });
+    }
+
+    [Fact]
+    public async Task RerankWithUsageAsync_RanksAsRerankAsync()
+    {
+        var (sut, handler) = Create();
+        Capture(handler, Answer((2, 0.2), (0, 0.97), (1, 0.5)));
+        var opts = new RerankOptions { TopN = 2, ReturnDocuments = true };
+
+        var withUsage = await sut.RerankWithUsageAsync("q", ["first", "second", "third"], opts, CancellationToken.None);
+        var without = await sut.RerankAsync("q", ["first", "second", "third"], opts, CancellationToken.None);
+
+        withUsage.Value.Documents.Should().Equal(without.Value);
+        without.Value.Select(d => (d.Index, d.Document)).Should().Equal((0, "first"), (1, "second"));
+    }
+
+    [Fact]
     public async Task RerankAsync_EqualScores_KeepTheInputOrder()
     {
         var (sut, handler) = Create();
@@ -193,14 +287,15 @@ public class ZeroEntropyRerankerTests
     }
 
     [Fact]
-    public async Task RerankAsync_ADocumentPastMaxBatchBytesAlone_IsRerankFailedWithoutARequest()
+    public async Task RerankAsync_ADocumentPastMaxBatchBytesAlone_IsRequestTooLargeWithoutARequest()
     {
         var (sut, handler) = Create(o => o.MaxBatchBytes = 160);
         var sent = Scored(handler, _ => 0.5);
 
         var result = await sut.RerankAsync("q", ["fits", new string('y', 10), "fits"], All, CancellationToken.None);
 
-        result.Error.Code.Should().Be("AI.RerankFailed");
+        result.Error.Code.Should().Be("AI.RequestTooLarge");
+        result.Error.Type.Should().Be(ErrorType.Validation);
         result.Error.Message.Should().Contain("document 1 is 161 bytes").And.Contain("MaxBatchBytes (160)");
         sent.Should().BeEmpty();
     }
@@ -244,12 +339,10 @@ public class ZeroEntropyRerankerTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, """{"detail":"Invalid API key"}""")]
     [InlineData(HttpStatusCode.NotFound, """{"detail":"Description of Error"}""")]
     [InlineData(HttpStatusCode.UnprocessableEntity, """{"detail":[{"loc":["body","model"],"msg":"Input should be 'zerank-2', 'zerank-1' or 'zerank-1-small'","type":"enum"}]}""")]
     [InlineData(HttpStatusCode.UnprocessableEntity, """{"detail":[]}""")]
-    [InlineData(HttpStatusCode.RequestEntityTooLarge, """{"detail":{"bytes":5000001}}""")]
-    [InlineData(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""")]
+    [InlineData(HttpStatusCode.BadRequest, """{"detail":"Bad request"}""")]
     [InlineData(HttpStatusCode.InternalServerError, "")]
     [InlineData(HttpStatusCode.BadGateway, "[1, 2]")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "<html>no</html>")]
@@ -264,6 +357,90 @@ public class ZeroEntropyRerankerTests
         result.IsFailure.Should().BeTrue();
         result.Error.Code.Should().Be("AI.RerankFailed");
         result.Error.Message.Should().Contain(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, """{"detail":"Invalid API key"}""", "AI.InvalidApiKey")]
+    [InlineData(HttpStatusCode.Forbidden, """{"detail":"Not authenticated"}""", "AI.InvalidApiKey")]
+    [InlineData(HttpStatusCode.PaymentRequired, """{"detail":"Out of credits"}""", "AI.InsufficientCredits")]
+    [InlineData(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""", "AI.RateLimitExceeded")]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, """{"detail":{"bytes":5000001}}""", "AI.RequestTooLarge")]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, "<html>too large</html>", "AI.RequestTooLarge")]
+    public async Task RerankAsync_AnAuthenticationQuotaOrSizeError_IsTyped(HttpStatusCode status, string body, string code)
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ => Json(status, body));
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Code.Should().Be(code);
+        result.Error.Message.Should().Contain(((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public async Task RerankAsync_ARateLimit_IsRateLimitExceeded_WithItsRetryAfter()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+        {
+            var response = Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""");
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+            return response;
+        });
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
+        result.Error.Message.Should().Contain("Retry after 7 seconds").And.Contain("429").And.Contain("Rate limit exceeded");
+    }
+
+    [Fact]
+    public async Task RerankAsync_ARateLimitWithARetryAfterDate_IsRateLimitExceeded_WithTheDelayUntilThen()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+        {
+            var response = Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""");
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(60));
+            return response;
+        });
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
+        result.Error.Message.Should().MatchRegex(@"Retry after [1-5]\d([.,]\d+)? seconds").And.Contain("429");
+    }
+
+    [Fact]
+    public async Task RerankAsync_ARateLimitWithAPastRetryAfterDate_IsRateLimitExceeded_WithoutADelay()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+        {
+            var response = Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""");
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(-60));
+            return response;
+        });
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
+        result.Error.Message.Should().NotContain("Retry after").And.Contain("try again later").And.Contain("429");
+    }
+
+    [Fact]
+    public async Task RerankAsync_ARateLimitInOneBatch_FailsTheCallTyped()
+    {
+        var (sut, handler) = Create(o => o.MaxBatchSize = 1);
+        handler.When(HttpMethod.Post, RerankUrl).Respond(req =>
+            req.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("\"b\"", StringComparison.Ordinal)
+                ? Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""")
+                : Json(HttpStatusCode.OK, Answer((0, 0.5))));
+
+        var result = await sut.RerankAsync("q", ["a", "b", "c"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
     }
 
     [Fact]
@@ -591,6 +768,34 @@ public class ZeroEntropyRerankerTests
         logs.Entries.Should().Contain(e => e.Level == LogLevel.Debug && e.Message.Contains("/models/rerank", StringComparison.Ordinal));
         logs.Entries.Should().NotContain(e => e.Message.Contains(ApiKey, StringComparison.Ordinal));
         result.Error.Message.Should().NotContain(ApiKey);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public async Task RerankAsync_WithLogging_LogsNeitherTheTextsNorTheKey(HttpStatusCode status)
+    {
+        const string Query = "query-text-not-logged";
+        const string Instruction = "instruction-text-not-logged";
+        string[] documents = ["document-text-not-logged-0", "document-text-not-logged-1"];
+        var logs = new RecordingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        var handler = new MockHttpMessageHandler();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ => status == HttpStatusCode.OK
+            ? Json(status, Answer((1, 0.9), (0, 0.1)))
+            : Json(status, """{"detail":[{"loc":["body","documents",1],"msg":"Input too long","type":"too_long"}]}"""));
+        var options = Options.Create(new ZeroEntropyRerankerOptions { BaseUrl = BaseUrl, ApiKey = ApiKey, EnableLogging = true });
+        var sut = new ZeroEntropyReranker(
+            new ZeroEntropyHttpClient(new HttpClient(handler), options, factory.CreateLogger<ZeroEntropyHttpClient>()),
+            options,
+            factory.CreateLogger<ZeroEntropyReranker>());
+
+        await sut.RerankAsync(Query, documents, new RerankOptions { Instruction = Instruction, ReturnDocuments = true }, CancellationToken.None);
+
+        logs.Entries.Should().NotBeEmpty();
+        logs.Entries.Should().NotContain(e =>
+            e.Message.Contains("text-not-logged", StringComparison.Ordinal) || e.Message.Contains(ApiKey, StringComparison.Ordinal));
     }
 
     private static (ZeroEntropyReranker Reranker, MockHttpMessageHandler Handler) Create(Action<ZeroEntropyRerankerOptions>? configure = null)
