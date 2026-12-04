@@ -15,7 +15,7 @@ repository, so a change to the abstraction and its adapters ships as **one atomi
 
 | Package | Description |
 |---|---|
-| `Compendium.Abstractions.AI` | Provider-agnostic AI/LLM abstractions: `IAIProvider`, `IPromptRegistry`, `IContextBuilder`, `IReranker`, agent primitives. |
+| `Compendium.Abstractions.AI` | Provider-agnostic AI/LLM abstractions: `IAIProvider`, `IPromptRegistry`, `IContextBuilder`, `IReranker`, `IDocumentTextRecognizer` (OCR), agent primitives. |
 | `Compendium.Adapters.Anthropic` | Anthropic Messages API (Claude family) — streaming SSE, error mapping, prompt caching. |
 | `Compendium.Adapters.AzureOpenAI` | Azure OpenAI Service — Entra ID / DefaultAzureCredential and API-key auth. |
 | `Compendium.Adapters.Bedrock` | AWS Bedrock via the unified Converse API — Claude, Llama, Mistral, Nova, Titan, Cohere Embed. |
@@ -25,7 +25,7 @@ repository, so a change to the abstraction and its adapters ships as **one atomi
 | `Compendium.Adapters.HuggingFace` | Hugging Face Inference Endpoints + Serverless Inference API; an `IReranker` over Text Embeddings Inference's `/rerank`. |
 | `Compendium.Adapters.LiteLLM` | Self-hostable LiteLLM gateway — 100+ providers behind one endpoint. |
 | `Compendium.Adapters.Mercury` | Inception Labs Mercury diffusion LLMs (OpenAI-compatible API). |
-| `Compendium.Adapters.Mistral` | Mistral "la Plateforme" — EU-hosted chat, streaming, embeddings. |
+| `Compendium.Adapters.Mistral` | Mistral "la Plateforme" — EU-hosted chat, streaming, embeddings; Mistral OCR (`/v1/ocr`) as an `IDocumentTextRecognizer`. |
 | `Compendium.Adapters.Ollama` | Local-LLM inference via the Ollama HTTP API. |
 | `Compendium.Adapters.OpenAI` | OpenAI direct API — chat, streaming, embeddings, tools. |
 | `Compendium.Adapters.OpenRouter` | OpenRouter — unified access to 100+ hosted models. |
