@@ -396,6 +396,40 @@ public class ZeroEntropyRerankerTests
     }
 
     [Fact]
+    public async Task RerankAsync_ARateLimitWithARetryAfterDate_IsRateLimitExceeded_WithTheDelayUntilThen()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+        {
+            var response = Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""");
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(60));
+            return response;
+        });
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
+        result.Error.Message.Should().MatchRegex(@"Retry after [1-5]\d([.,]\d+)? seconds").And.Contain("429");
+    }
+
+    [Fact]
+    public async Task RerankAsync_ARateLimitWithAPastRetryAfterDate_IsRateLimitExceeded_WithoutADelay()
+    {
+        var (sut, handler) = Create();
+        handler.When(HttpMethod.Post, RerankUrl).Respond(_ =>
+        {
+            var response = Json(HttpStatusCode.TooManyRequests, """{"detail":"Rate limit exceeded"}""");
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(-60));
+            return response;
+        });
+
+        var result = await sut.RerankAsync("q", ["a"], All, CancellationToken.None);
+
+        result.Error.Code.Should().Be("AI.RateLimitExceeded");
+        result.Error.Message.Should().NotContain("Retry after").And.Contain("try again later").And.Contain("429");
+    }
+
+    [Fact]
     public async Task RerankAsync_ARateLimitInOneBatch_FailsTheCallTyped()
     {
         var (sut, handler) = Create(o => o.MaxBatchSize = 1);
