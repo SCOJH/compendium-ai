@@ -26,7 +26,9 @@ namespace Compendium.Adapters.ZeroEntropy.Services;
 /// the others.
 /// </para>
 /// <para>
-/// Every failure is a <see cref="Result"/>, never an exception: a document too large for a request on its own, a 4xx or
+/// Every failure is a <see cref="Result"/>, never an exception: a document too large for a request on its own is
+/// <c>AI.RequestTooLarge</c> before any request; a 401 or 403 is <c>AI.InvalidApiKey</c>, a 402
+/// <c>AI.InsufficientCredits</c>, a 429 <c>AI.RateLimitExceeded</c>, a 413 <c>AI.RequestTooLarge</c>; another 4xx or
 /// 5xx, an unreadable answer, an index outside its batch, a transport error, or the call running past
 /// <see cref="ZeroEntropyRerankerOptions.TimeoutSeconds"/> is <c>AI.RerankFailed</c>, and so is an answer that does not
 /// rank every document of its batch exactly once, or options that cannot serve a request
@@ -36,6 +38,11 @@ namespace Compendium.Adapters.ZeroEntropy.Services;
 /// <see cref="RerankOptions.Model"/> picks the model, <see cref="ZeroEntropyRerankerOptions.Model"/> when unset.
 /// <see cref="RerankOptions.TopN"/> is applied after the merge, not sent; <see cref="RerankOptions.ReturnDocuments"/> fills
 /// <see cref="RerankedDocument.Document"/> from the input (the API does not send the texts back).
+/// <see cref="RerankOptions.Instruction"/>, which the API has no field for, is sent before the query, a blank line
+/// between them. <see cref="RerankWithUsageAsync"/> reports ZeroEntropy's counts of the call.
+/// </para>
+/// <para>
+/// Nothing the caller sends is logged: neither the query, nor the instruction, nor a document, nor the key.
 /// </para>
 /// </remarks>
 internal sealed class ZeroEntropyReranker : IReranker
@@ -58,37 +65,61 @@ internal sealed class ZeroEntropyReranker : IReranker
         RerankOptions opts,
         CancellationToken ct)
     {
+        var reranked = await RerankWithUsageAsync(query, documents, opts, ct);
+        return reranked.IsSuccess
+            ? Result.Success(reranked.Value.Documents)
+            : Result.Failure<IReadOnlyList<RerankedDocument>>(reranked.Error);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The usage sums ZeroEntropy's <c>total_tokens</c> (what it bills) and <c>total_bytes</c> over the batches; either
+    /// is <see langword="null"/> when a batch came back without it. A failed call reports none, though the batches
+    /// answered before the failure were counted by ZeroEntropy.
+    /// </remarks>
+    public async Task<Result<RerankResult>> RerankWithUsageAsync(
+        string query,
+        IReadOnlyList<string> documents,
+        RerankOptions opts,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(documents);
         ArgumentNullException.ThrowIfNull(opts);
 
         if (string.IsNullOrWhiteSpace(query))
         {
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(AIErrors.InvalidQuery("The rerank query is empty."));
+            return Result.Failure<RerankResult>(AIErrors.InvalidQuery("The rerank query is empty."));
         }
 
         if (opts.TopN is < 1)
         {
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(
+            return Result.Failure<RerankResult>(
                 AIErrors.InvalidRequest($"TopN must be at least 1, not {opts.TopN}."));
         }
 
+        var model = string.IsNullOrWhiteSpace(opts.Model) ? _options.Model : opts.Model;
         if (documents.Count == 0)
         {
-            return Result.Success<IReadOnlyList<RerankedDocument>>(Array.Empty<RerankedDocument>());
+            return Result.Success(new RerankResult
+            {
+                Documents = Array.Empty<RerankedDocument>(),
+                Usage = new RerankUsage { Model = model, Requests = 0, Tokens = 0, Bytes = 0 },
+            });
         }
 
         if (_options.Problem() is { } problem)
         {
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(
+            return Result.Failure<RerankResult>(
                 AIErrors.RerankFailed($"the ZeroEntropy reranker is misconfigured: {problem}"));
         }
 
-        if (Batch(query, documents) is not { } batches)
+        // ZeroEntropy takes no instruction field: it goes in the query, before the question.
+        var sent = string.IsNullOrWhiteSpace(opts.Instruction) ? query : $"{opts.Instruction.Trim()}\n\n{query}";
+        if (Batch(sent, documents) is not { } batches)
         {
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(AIErrors.RerankFailed(TooLarge(query, documents)));
+            return Result.Failure<RerankResult>(AIErrors.RequestTooLarge(TooLarge(sent, documents)));
         }
 
-        var model = string.IsNullOrWhiteSpace(opts.Model) ? _options.Model : opts.Model;
         var timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds);
         _logger.LogDebug(
             "Reranking {Count} documents with ZeroEntropy {Model} in {Batches} batches, {Concurrent} at a time",
@@ -103,7 +134,7 @@ internal sealed class ZeroEntropyReranker : IReranker
         // A failed batch cancels this one, which stops the batches in flight and those still waiting for the gate.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
         using var gate = new SemaphoreSlim(_options.MaxConcurrentBatches);
-        var answers = new Result<IReadOnlyList<ZeroEntropyRerankResult>>?[batches.Count];
+        var answers = new Result<ZeroEntropyRerankResponse>?[batches.Count];
         var cut = false;
 
         async Task SendAsync(int b)
@@ -111,7 +142,7 @@ internal sealed class ZeroEntropyReranker : IReranker
             await gate.WaitAsync(stop.Token);
             try
             {
-                var answer = await _httpClient.RerankAsync(Request(model, query, documents, batches[b]), stop.Token);
+                var answer = await _httpClient.RerankAsync(Request(model, sent, documents, batches[b]), stop.Token);
                 answers[b] = answer;
                 if (answer.IsFailure)
                 {
@@ -136,34 +167,39 @@ internal sealed class ZeroEntropyReranker : IReranker
         // A failed batch first, however the loop ended (cut short by it, or done); then the deadline.
         if (answers.FirstOrDefault(a => a is { IsFailure: true }) is { } failed)
         {
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(failed.Error);
+            return Result.Failure<RerankResult>(failed.Error);
         }
 
         if (cut)
         {
             _logger.LogWarning("ZeroEntropy rerank of {Count} documents ran past {Timeout}", documents.Count, timeout);
-            return Result.Failure<IReadOnlyList<RerankedDocument>>(
+            return Result.Failure<RerankResult>(
                 AIErrors.RerankFailed($"ZeroEntropy did not answer within {timeout.TotalSeconds} seconds"));
         }
 
         var ranked = new List<RerankedDocument>(documents.Count);
+        long? tokens = 0;
+        long? bytes = 0;
         for (var b = 0; b < batches.Count; b++)
         {
             // Every batch ran, and succeeded.
-            var answer = answers[b]!;
+            var answer = answers[b]!.Value;
+            var results = answer.Results!;
             var (offset, length) = batches[b];
-            if (answer.Value.Count != length)
+            if (results.Count != length)
             {
-                return Result.Failure<IReadOnlyList<RerankedDocument>>(AIErrors.RerankFailed(
-                    $"ZeroEntropy ranked {answer.Value.Count} documents of a batch of {length}"));
+                return Result.Failure<RerankResult>(AIErrors.RerankFailed(
+                    $"ZeroEntropy ranked {results.Count} documents of a batch of {length}"));
             }
 
+            tokens += answer.TotalTokens;
+            bytes += answer.TotalBytes;
             var seen = new HashSet<int>();
-            foreach (var result in answer.Value)
+            foreach (var result in results)
             {
                 if (result.Index < 0 || result.Index >= length || !seen.Add(result.Index))
                 {
-                    return Result.Failure<IReadOnlyList<RerankedDocument>>(AIErrors.RerankFailed(
+                    return Result.Failure<RerankResult>(AIErrors.RerankFailed(
                         $"ZeroEntropy answered index {result.Index} for a batch of {length} documents"));
                 }
 
@@ -183,7 +219,18 @@ internal sealed class ZeroEntropyReranker : IReranker
             ordered = ordered.Take(topN);
         }
 
-        return Result.Success<IReadOnlyList<RerankedDocument>>(ordered.ToList());
+        _logger.LogDebug(
+            "ZeroEntropy {Model} reranked {Count} documents in {Batches} requests: {Tokens} tokens, {Bytes} bytes",
+            model,
+            documents.Count,
+            batches.Count,
+            tokens,
+            bytes);
+        return Result.Success(new RerankResult
+        {
+            Documents = ordered.ToList(),
+            Usage = new RerankUsage { Model = model, Requests = batches.Count, Tokens = tokens, Bytes = bytes },
+        });
     }
 
     /// <summary>The bytes ZeroEntropy counts for one document: 150, plus the query and the document in UTF-8.</summary>

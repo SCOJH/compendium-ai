@@ -29,12 +29,19 @@ internal sealed class ZeroEntropyRerankRequest
 
 /// <summary>
 /// ZeroEntropy's <c>/models/rerank</c> answer: <c>{results: [{index, relevance_score}], total_bytes, total_tokens,
-/// actual_latency_mode, e2e_latency, inference_latency}</c>; only <c>results</c> is read.
+/// actual_latency_mode, e2e_latency, inference_latency}</c>; <c>results</c> and the counts are read: <c>total_tokens</c>
+/// is what ZeroEntropy bills, <c>total_bytes</c> what its rate limit counts.
 /// </summary>
 internal sealed class ZeroEntropyRerankResponse
 {
     [JsonPropertyName("results")]
     public List<ZeroEntropyRerankResult>? Results { get; set; }
+
+    [JsonPropertyName("total_tokens")]
+    public long? TotalTokens { get; set; }
+
+    [JsonPropertyName("total_bytes")]
+    public long? TotalBytes { get; set; }
 }
 
 /// <summary>One entry of <c>results</c>: the document's position in <c>documents</c> and its score, 0 to 1.</summary>
