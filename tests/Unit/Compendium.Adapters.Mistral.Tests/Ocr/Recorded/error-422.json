@@ -1,0 +1,16 @@
+{
+  "object": "error",
+  "message": {
+    "detail": [
+      {
+        "type": "value_error",
+        "loc": ["body", "document", "document_url"],
+        "msg": "Value error, the document could not be read",
+        "input": "data:application/pdf;base64,JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCg=="
+      }
+    ]
+  },
+  "type": "invalid_request_error",
+  "param": null,
+  "code": null
+}

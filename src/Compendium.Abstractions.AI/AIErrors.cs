@@ -128,4 +128,10 @@ public static class AIErrors
     /// </summary>
     public static Error InvalidQuery(string reason) =>
         Error.Validation($"{Prefix}.InvalidQuery", reason);
+
+    /// <summary>
+    /// The document text recognition (OCR) failed.
+    /// </summary>
+    public static Error DocumentRecognitionFailed(string reason) =>
+        Error.Failure($"{Prefix}.DocumentRecognitionFailed", $"Document text recognition failed: {reason}.");
 }

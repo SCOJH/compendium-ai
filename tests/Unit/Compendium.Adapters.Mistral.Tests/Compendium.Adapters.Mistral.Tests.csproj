@@ -33,4 +33,9 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Mistral OCR answers in the shape of its API reference, and the scanned document they answer. -->
+    <None Update="Ocr\Recorded\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

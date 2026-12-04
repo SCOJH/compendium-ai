@@ -1,0 +1,27 @@
+{
+  "pages": [
+    {
+      "index": 0,
+      "markdown": "# Rapport d'inspection\n\nSite : entrepôt nord, bâtiment B.\n\nDate de la visite : 12 mars 2026.\n\n![img-0.jpeg](img-0.jpeg)",
+      "images": [
+        { "id": "img-0.jpeg", "top_left_x": 120, "top_left_y": 640, "bottom_right_x": 980, "bottom_right_y": 1210, "image_base64": null }
+      ],
+      "dimensions": { "dpi": 200, "height": 2339, "width": 1654 }
+    },
+    {
+      "index": 1,
+      "markdown": "## Relevés\n\n| Zone | Température | Humidité |\n| --- | --- | --- |\n| A1 | 18,5 °C | 42 % |\n| A2 | 19,1 °C | 40 % |\n\nAucune anomalie relevée.",
+      "images": [],
+      "dimensions": { "dpi": 200, "height": 2339, "width": 1654 }
+    },
+    {
+      "index": 2,
+      "markdown": "## Conclusion\n\nConforme. Prochaine visite dans six mois.\n\nSignature : J. Martin",
+      "images": [],
+      "dimensions": { "dpi": 200, "height": 2339, "width": 1654 }
+    }
+  ],
+  "model": "mistral-ocr-2512",
+  "document_annotation": null,
+  "usage_info": { "pages_processed": 3, "doc_size_bytes": 2282 }
+}

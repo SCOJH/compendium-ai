@@ -1,0 +1,13 @@
+{
+  "pages": [
+    {
+      "index": 0,
+      "markdown": "Facture n° 2026-0412\n\nTotal TTC : 1 284,00 €",
+      "images": [],
+      "dimensions": { "dpi": 200, "height": 1100, "width": 850 }
+    }
+  ],
+  "model": "mistral-ocr-2512",
+  "document_annotation": null,
+  "usage_info": { "pages_processed": 1, "doc_size_bytes": 48211 }
+}

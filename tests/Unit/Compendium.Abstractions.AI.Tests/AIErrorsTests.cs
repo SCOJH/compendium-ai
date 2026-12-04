@@ -212,6 +212,18 @@ public class AIErrorsTests
     }
 
     [Fact]
+    public void DocumentRecognitionFailed_ShouldReturnFailureErrorWithReason()
+    {
+        // Act
+        var error = AIErrors.DocumentRecognitionFailed("Mistral answered without pages");
+
+        // Assert
+        error.Code.Should().Be("AI.DocumentRecognitionFailed");
+        error.Message.Should().Be("Document text recognition failed: Mistral answered without pages.");
+        error.Type.Should().Be(ErrorType.Failure);
+    }
+
+    [Fact]
     public void InvalidQuery_ShouldReturnValidationError()
     {
         // Act

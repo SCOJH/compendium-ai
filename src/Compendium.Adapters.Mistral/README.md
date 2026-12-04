@@ -8,7 +8,7 @@ Direct adapter for the **Mistral AI "la Plateforme" REST API** (`https://api.mis
 | Abstractions pin | `Compendium.Abstractions.AI` 1.0.1 |
 | HTTP stack | Typed `HttpClient` + `Microsoft.Extensions.Http.Resilience` (standard pipeline) + `System.Text.Json` |
 | Auth | `Authorization: Bearer <ApiKey>` |
-| Surface | Chat completions (sync + SSE streaming), embeddings (batched), tool calling, structured outputs, Pixtral vision |
+| Surface | Chat completions (sync + SSE streaming), embeddings (batched), tool calling, structured outputs, Pixtral vision; OCR (`IDocumentTextRecognizer`, registered apart) |
 | Tests | xUnit 2.9 + FluentAssertions + NSubstitute + RichardSzalay.MockHttp |
 
 ## EU data residency — the headline value prop
@@ -248,6 +248,58 @@ var result = await provider.CompleteAsync(request);
 ```
 
 `WithImages(...)` promotes the **last user message** into a Pixtral-style multimodal content-parts array (`[{type:"text", text}, {type:"image_url", image_url:{url}}]`). If no user message exists, a fresh one is appended.
+
+### OCR (`IDocumentTextRecognizer`)
+
+Mistral OCR (`POST /v1/ocr`) reads the text of a scanned PDF, an office document (`.docx`, `.pptx`) or an image, page
+by page, as Markdown — tables as Markdown tables. It is registered on its own, with its own options (section
+`MistralOcr`), and may use another key:
+
+```csharp
+services.AddCompendiumMistralOcr(builder.Configuration);   // or AddCompendiumMistralOcr(o => { o.ApiKey = ...; })
+```
+
+```jsonc
+{
+  "MistralOcr": {
+    "ApiKey": "...",                    // required; sent as Bearer, never logged
+    "BaseUrl": "https://api.mistral.ai", // /v1/ocr is appended
+    "Model": "mistral-ocr-latest",       // when the call's DocumentRecognitionRequest.Model is unset
+    "MaxDocumentBytes": 52428800,        // 50 MB, Mistral's maximum (and the ceiling)
+    "TimeoutSeconds": 300
+  }
+}
+```
+
+The options are validated on start. Then:
+
+```csharp
+var result = await recognizer.RecognizeAsync(
+    new DocumentRecognitionRequest { Content = pdfBytes, MediaType = "application/pdf", Pages = [0, 1, 2] },
+    ct);
+
+foreach (var page in result.Value.Pages)        // by ascending Index (zero-based)
+{
+    Console.WriteLine(page.Markdown);
+}
+
+var billed = result.Value.Usage.Pages;          // Mistral's pages_processed, or the pages read when it does not say
+```
+
+- The document goes as a base64 data URL: `document_url` for `application/pdf` and the two office types, `image_url` for
+  `image/*`; another media type, an empty document, one past `MaxDocumentBytes`, or a negative or repeated page index is
+  `AI.InvalidRequest`, with no request. `Pages` unset reads every page. The images found on the pages are not sent back
+  (`include_image_base64: false`); no `table_format` is sent, so the tables stay in the page's Markdown.
+- The answer is checked: at least one page, each index once, and exactly the pages asked; otherwise
+  `AI.DocumentRecognitionFailed`.
+- Errors: 401 `AI.InvalidApiKey`, 402 `AI.InsufficientCredits`, 429 `AI.RateLimitExceeded` (with its `Retry-After`),
+  404 `AI.ModelNotFound`, a timeout `AI.Timeout`; any other answer, an unreadable body or a transport error
+  `AI.DocumentRecognitionFailed`, with Mistral's message when it is text (each `loc: msg` of a 422, never the `input` it
+  echoes). Only the caller's own cancellation throws.
+- Nothing of the document is logged: neither the request body (the base64) nor the answer (the text read), only sizes,
+  counts, the model and the status.
+- No resilience handler: Mistral bills the OCR by the page, so a retried request may be billed twice, and the standard
+  pipeline's 30-second total would cut a long document short.
 
 ### Cancellation
 

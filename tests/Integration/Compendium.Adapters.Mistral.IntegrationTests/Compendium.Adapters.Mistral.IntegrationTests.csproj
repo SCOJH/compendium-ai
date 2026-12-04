@@ -28,4 +28,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\Unit\Compendium.Adapters.Mistral.Tests\Ocr\Recorded\scanned-3-pages.pdf" Link="Ocr\scanned-3-pages.pdf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

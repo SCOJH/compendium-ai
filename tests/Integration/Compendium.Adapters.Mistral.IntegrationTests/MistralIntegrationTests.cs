@@ -121,4 +121,29 @@ public sealed class MistralIntegrationTests
         var act = () => System.Text.Json.JsonDocument.Parse(result.Value.Content);
         act.Should().NotThrow();
     }
+
+    [SkippableFact]
+    public async Task Ocr_AScannedPdfOfThreePages_ReturnsThreePagesOfText()
+    {
+        Skip.If(string.IsNullOrEmpty(ApiKey), "MISTRAL_API_KEY not set");
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCompendiumMistralOcr(opt => opt.ApiKey = ApiKey!);
+        using var sp = services.BuildServiceProvider();
+        var recognizer = sp.GetRequiredService<IDocumentTextRecognizer>();
+
+        // The same image-only PDF (no text layer) the unit tests send against the recorded answers.
+        var pdf = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Ocr", "scanned-3-pages.pdf"));
+        var result = await recognizer.RecognizeAsync(
+            new DocumentRecognitionRequest { Content = pdf, MediaType = "application/pdf" },
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(
+            $"recognition should succeed; error: {(result.IsFailure ? result.Error.Message : "")}");
+        result.Value.Pages.Should().HaveCount(3);
+        result.Value.Pages.Select(p => p.Index).Should().Equal(0, 1, 2);
+        result.Value.Pages.Should().OnlyContain(p => !string.IsNullOrWhiteSpace(p.Markdown));
+        result.Value.Usage.Pages.Should().Be(3);
+    }
 }

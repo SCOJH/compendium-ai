@@ -9,6 +9,23 @@ follow the `v*` tags. Earlier versions are described in the generated notes of t
 
 ### Added
 
+- **Compendium.Abstractions.AI: `IDocumentTextRecognizer`, the text of a document's pages (OCR).**
+  `RecognizeAsync(DocumentRecognitionRequest, ct)` takes the document's bytes, its media type and the zero-based pages to
+  read (every page when unset), and returns `Result<RecognizedDocument>`: one `RecognizedPage` (`Index`, `Markdown`,
+  tables as Markdown tables) per page read, by ascending index, the `DocumentRecognitionUsage` (`Pages` processed, the
+  document's bytes when the provider says) and the model. New error `AI.DocumentRecognitionFailed`.
+- **Compendium.Adapters.Mistral: an `IDocumentTextRecognizer` over Mistral OCR, `POST /v1/ocr`.**
+  `AddCompendiumMistralOcr(IConfiguration | Action<MistralOcrOptions>)` registers it apart from the `IAIProvider`
+  (`MistralOcr` section: `BaseUrl` `https://api.mistral.ai`, `ApiKey` required and sent as Bearer, never logged, `Model`
+  `mistral-ocr-latest` when the call's is unset, `MaxDocumentBytes` 50 MB (and at most), `TimeoutSeconds` 300),
+  validated on start. The document goes as a base64 data URL (`document_url` for PDF, DOCX and PPTX, `image_url` for
+  `image/*`), with the pages asked and `include_image_base64: false`. The answer must hold each page once, and exactly
+  the pages asked; the usage is `pages_processed`, or the pages read when Mistral does not say it. 401 is
+  `AI.InvalidApiKey`, 402 `AI.InsufficientCredits`, 429 `AI.RateLimitExceeded` (with `Retry-After`), 404
+  `AI.ModelNotFound`, a timeout `AI.Timeout`, any other failure `AI.DocumentRecognitionFailed` (never with the input a 422
+  echoes); an invalid request is `AI.InvalidRequest`, with no request. Neither the document nor its text is ever logged.
+  No retry handler (the OCR is billed by the page).
+
 - **Compendium.Adapters.ZeroEntropy (new package): an `IReranker` over ZeroEntropy's rerank API,
   `POST /v1/models/rerank`.** `AddCompendiumZeroEntropyReranker(IConfiguration | Action<ZeroEntropyRerankerOptions>)`
   registers it (`ZeroEntropyReranker` section: `BaseUrl` `https://api.zeroentropy.dev/v1` — `EuBaseUrl` for the EU
