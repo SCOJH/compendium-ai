@@ -142,7 +142,7 @@ public class MistralAIProviderTests
             .Respond("application/json", """{"id":"x","model":"m","created":0,"choices":[]}""");
 
         // Act
-        await sut.CompleteAsync(TestFactories.SimpleCompletionRequest(), CancellationToken.None);
+        await sut.CompleteAsync(TestFactories.SimpleCompletionRequest("mistral-small-latest"), CancellationToken.None);
 
         // Assert
         body.Should().Contain("\"max_tokens\":1234");
