@@ -36,14 +36,14 @@ namespace Compendium.Adapters.Anthropic.Services;
 /// </remarks>
 internal sealed class AnthropicAIProvider : IAIProvider
 {
-    private readonly AnthropicHttpClient _httpClient;
-    private readonly AnthropicOptions _options;
     /// <summary>The image media types the Messages API reads.</summary>
     private static readonly HashSet<string> ImageMediaTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "image/jpeg", "image/png", "image/gif", "image/webp",
     };
 
+    private readonly AnthropicHttpClient _httpClient;
+    private readonly AnthropicOptions _options;
     private readonly ILogger<AnthropicAIProvider> _logger;
 
     /// <summary>
