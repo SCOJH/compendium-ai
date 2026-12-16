@@ -9,6 +9,16 @@ follow the `v*` tags. Earlier versions are described in the generated notes of t
 
 ### Added
 
+- **Images and PDFs the model reads itself: `Message.Parts`.** `Compendium.Abstractions.AI` gains `ContentPart`
+  (`TextPart`, `ImagePart(MediaType, Bytes?, Url?)`, `DocumentPart(MediaType, Bytes)`, JSON with a `type`
+  discriminator), `Message.Parts` (read on a user message, after `Content`; `null` by default and left out of JSON),
+  `Message.User(content, params parts)`, `AIModel.InputModalities` (`Modalities`: `Text`, `Image`, `Pdf`, `Audio`;
+  `null` when the adapter does not say, read as text only by `AIModel.Reads`) and the error `AI.UnsupportedContent`.
+  The Anthropic adapter sends `image` and `document` blocks (base64, or a `url` image source), the Mistral adapter
+  `image_url` and `document_url` chunks (`data:` URIs); both declare `InputModalities` in `ListModelsAsync` from the
+  provider's capabilities. A part the provider or the model does not read is `AI.UnsupportedContent` before any request,
+  never dropped; every other adapter refuses any part the same way (`ContentParts.TextOnly`) until it translates them.
+  A message without parts goes on the wire byte for byte as before.
 - **Compendium.Adapters.ZeroEntropy (new package): an `IReranker` over ZeroEntropy's rerank API,
   `POST /v1/models/rerank`.** `AddCompendiumZeroEntropyReranker(IConfiguration | Action<ZeroEntropyRerankerOptions>)`
   registers it (`ZeroEntropyReranker` section: `BaseUrl` `https://api.zeroentropy.dev/v1` — `EuBaseUrl` for the EU

@@ -44,6 +44,13 @@ internal sealed class HuggingFaceAIProvider : IAIProvider
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // Parts are not translated here yet: a request that carries one is refused, never sent without it.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(textOnly.Error);
+        }
+
         var model = ResolveChatModel(request);
         _logger.LogDebug("Sending HuggingFace chat completion (mode {Mode}, model {Model})",
             _options.Mode, model);
@@ -61,6 +68,14 @@ internal sealed class HuggingFaceAIProvider : IAIProvider
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // As in CompleteAsync: a part is refused, never dropped.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(textOnly.Error);
+            yield break;
+        }
 
         var model = ResolveChatModel(request);
         _logger.LogDebug("Sending HuggingFace streaming chat completion (mode {Mode}, model {Model})",

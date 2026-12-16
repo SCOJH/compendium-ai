@@ -50,6 +50,14 @@ internal sealed class DeepSeekAIProvider : IAIProvider
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // Parts are not translated here yet: a request that carries one is refused, never sent without it.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(textOnly.Error);
+        }
+
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         _logger.LogDebug("Sending DeepSeek chat completion to model {Model}", model);
 
@@ -66,6 +74,15 @@ internal sealed class DeepSeekAIProvider : IAIProvider
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // As in CompleteAsync: a part is refused, never dropped.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(textOnly.Error);
+            yield break;
+        }
+
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         _logger.LogDebug("Sending DeepSeek streaming chat completion to model {Model}", model);
 

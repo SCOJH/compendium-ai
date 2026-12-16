@@ -53,6 +53,15 @@ public sealed record AIModel
     public bool SupportsVision { get; init; }
 
     /// <summary>
+    /// Gets what the model reads, as the adapter that listed it knows it, or <see langword="null"/> (the default) when it
+    /// does not say: the model is then read as taking text only (<see cref="Reads"/>). An adapter declares only what it
+    /// sends to the model: a modality listed here is one whose parts (<see cref="Message.Parts"/>) it translates. Left out
+    /// of JSON when <see langword="null"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Modalities? InputModalities { get; init; }
+
+    /// <summary>
     /// Gets whether the model supports tool/function calling.
     /// </summary>
     public bool SupportsTools { get; init; }
@@ -71,4 +80,10 @@ public sealed record AIModel
     /// Gets additional metadata about the model.
     /// </summary>
     public IReadOnlyDictionary<string, object>? Metadata { get; init; }
+
+    /// <summary>
+    /// Whether the model reads every modality of <paramref name="modalities"/>: by <see cref="InputModalities"/>, text
+    /// only when it is not declared.
+    /// </summary>
+    public bool Reads(Modalities modalities) => ((InputModalities ?? Modalities.Text) & modalities) == modalities;
 }

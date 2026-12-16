@@ -50,6 +50,13 @@ internal sealed class OpenRouterAIProvider : IAIProvider
         CompletionRequest request,
         CancellationToken cancellationToken = default)
     {
+        // Parts are not translated here yet: a request that carries one is refused, never sent without it.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(textOnly.Error);
+        }
+
         var model = request.Model ?? _options.DefaultModel;
 
         _logger.LogDebug("Sending completion request to model {Model}", model);
@@ -70,6 +77,14 @@ internal sealed class OpenRouterAIProvider : IAIProvider
         CompletionRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // As in CompleteAsync: a part is refused, never dropped.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(textOnly.Error);
+            yield break;
+        }
+
         var model = request.Model ?? _options.DefaultModel;
 
         _logger.LogDebug("Sending streaming completion request to model {Model}", model);

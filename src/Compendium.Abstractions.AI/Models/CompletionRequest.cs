@@ -154,6 +154,20 @@ public sealed record Message
     public string? ToolCallId { get; init; }
 
     /// <summary>
+    /// Gets the parts the message carries after its <see cref="Content"/>: images and documents the model reads itself,
+    /// text between them. It is <see langword="null"/> by default, and the message then goes on the wire as it did before
+    /// this property existed.
+    /// </summary>
+    /// <remarks>
+    /// It is read on a <see cref="MessageRole.User"/> message only: <see cref="Content"/>, when not empty, goes first, then
+    /// the parts in their order. An adapter, or a model, that does not read a part refuses the request with
+    /// <see cref="AIErrors.UnsupportedContent"/>; a part is never dropped, and a part on another role is refused too. An
+    /// empty list counts as none. Left out of JSON when <see langword="null"/>.
+    /// </remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ContentPart>? Parts { get; init; }
+
+    /// <summary>
     /// Creates a system message.
     /// </summary>
     public static Message System(string content) => new() { Role = MessageRole.System, Content = content };
@@ -162,6 +176,17 @@ public sealed record Message
     /// Creates a user message.
     /// </summary>
     public static Message User(string content) => new() { Role = MessageRole.User, Content = content };
+
+    /// <summary>
+    /// Creates a user message that carries parts after its text: see <see cref="Parts"/>.
+    /// </summary>
+    /// <param name="content">The text, first; empty when there is none.</param>
+    /// <param name="parts">The images and documents, in their order.</param>
+    public static Message User(string content, params IReadOnlyList<ContentPart> parts)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        return new() { Role = MessageRole.User, Content = content, Parts = parts };
+    }
 
     /// <summary>
     /// Creates an assistant message.

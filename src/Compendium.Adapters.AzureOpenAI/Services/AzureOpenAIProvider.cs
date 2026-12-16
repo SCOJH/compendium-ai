@@ -56,6 +56,13 @@ internal sealed class AzureOpenAIProvider : IAIProvider
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // Parts are not translated here yet: a request that carries one is refused, never sent without it.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(textOnly.Error);
+        }
+
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         var deployment = _options.ResolveDeployment(model);
         _logger.LogDebug("Sending Azure OpenAI chat completion to deployment {Deployment} (model {Model})", deployment, model);
@@ -79,6 +86,14 @@ internal sealed class AzureOpenAIProvider : IAIProvider
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // As in CompleteAsync: a part is refused, never dropped.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(textOnly.Error);
+            yield break;
+        }
 
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         var deployment = _options.ResolveDeployment(model);
