@@ -111,14 +111,50 @@ internal sealed class AnthropicRequestMetadata
     public string? UserId { get; set; }
 }
 
-/// <summary>An Anthropic message — role + content (text-only at this layer).</summary>
+/// <summary>
+/// An Anthropic message — role + content: a string, as every message without parts goes, or a list of
+/// <see cref="AnthropicInputBlock"/> when the message carries images or documents.
+/// </summary>
 internal sealed class AnthropicMessage
 {
     [JsonPropertyName("role")]
     public required string Role { get; set; }
 
+    /// <summary>A <see cref="string"/> or a <see cref="List{T}"/> of <see cref="AnthropicInputBlock"/>, written as its runtime type.</summary>
     [JsonPropertyName("content")]
-    public required string Content { get; set; }
+    public required object Content { get; set; }
+}
+
+/// <summary>A content block of a request message: <c>text</c>, <c>image</c> or <c>document</c>.</summary>
+internal sealed class AnthropicInputBlock
+{
+    [JsonPropertyName("type")]
+    public required string Type { get; set; }
+
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("source")]
+    public AnthropicSource? Source { get; set; }
+}
+
+/// <summary>
+/// The <c>source</c> of an <c>image</c> or <c>document</c> block: <c>{ type: "base64", media_type, data }</c> or
+/// <c>{ type: "url", url }</c>.
+/// </summary>
+internal sealed class AnthropicSource
+{
+    [JsonPropertyName("type")]
+    public required string Type { get; set; }
+
+    [JsonPropertyName("media_type")]
+    public string? MediaType { get; set; }
+
+    [JsonPropertyName("data")]
+    public string? Data { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
 }
 
 /// <summary>Synchronous <c>messages</c> response body.</summary>
@@ -299,6 +335,9 @@ internal sealed class AnthropicModelCapabilities
 {
     [JsonPropertyName("image_input")]
     public AnthropicCapabilitySupport? ImageInput { get; set; }
+
+    [JsonPropertyName("pdf_input")]
+    public AnthropicCapabilitySupport? PdfInput { get; set; }
 }
 
 /// <summary>A capability flag of a <c>ModelInfo</c>: <c>{ "supported": true }</c>.</summary>

@@ -80,6 +80,13 @@ internal sealed class BedrockAIProvider : IAIProvider
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // Parts are not translated here yet: a request that carries one is refused, never sent without it.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(textOnly.Error);
+        }
+
         var modelId = ResolveModelId(request.Model);
         _logger.LogDebug("Bedrock Converse request to model {ModelId}", modelId);
 
@@ -114,6 +121,14 @@ internal sealed class BedrockAIProvider : IAIProvider
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        // As in CompleteAsync: a part is refused, never dropped.
+        var textOnly = ContentParts.TextOnly(request, ProviderId);
+        if (textOnly.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(textOnly.Error);
+            yield break;
+        }
 
         var modelId = ResolveModelId(request.Model);
         _logger.LogDebug("Bedrock ConverseStream request to model {ModelId}", modelId);

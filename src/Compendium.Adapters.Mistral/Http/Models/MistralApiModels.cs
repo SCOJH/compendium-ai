@@ -105,6 +105,10 @@ internal sealed class MistralContentPart
 
     [JsonPropertyName("image_url")]
     public MistralImageUrl? ImageUrl { get; set; }
+
+    /// <summary>A <c>document_url</c> chunk's document: a URL or a <c>data:application/pdf;base64,…</c> data URI.</summary>
+    [JsonPropertyName("document_url")]
+    public string? DocumentUrl { get; set; }
 }
 
 internal sealed class MistralImageUrl
@@ -360,6 +364,19 @@ internal sealed class MistralModelInfo
 
     [JsonPropertyName("created")]
     public long? Created { get; set; }
+
+    [JsonPropertyName("capabilities")]
+    public MistralModelCapabilities? Capabilities { get; set; }
+}
+
+/// <summary>The <c>capabilities</c> of a model of <c>GET /v1/models</c>; only what the adapter maps.</summary>
+internal sealed class MistralModelCapabilities
+{
+    [JsonPropertyName("completion_chat")]
+    public bool CompletionChat { get; set; }
+
+    [JsonPropertyName("vision")]
+    public bool Vision { get; set; }
 }
 
 /// <summary>

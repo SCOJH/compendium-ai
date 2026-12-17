@@ -118,6 +118,13 @@ public static class AIErrors
         Error.Validation($"{Prefix}.InvalidRequest", reason);
 
     /// <summary>
+    /// A message carries a content part (an image, a document) that the provider or the model does not read. The part is
+    /// never dropped: the request is refused before it is sent.
+    /// </summary>
+    public static Error UnsupportedContent(string reason) =>
+        Error.Validation($"{Prefix}.UnsupportedContent", reason);
+
+    /// <summary>
     /// The rerank operation failed.
     /// </summary>
     public static Error RerankFailed(string reason) =>

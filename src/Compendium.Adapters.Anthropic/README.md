@@ -110,11 +110,11 @@ Models that currently support prompt caching include the Claude 3.5/3.7/4.x Sonn
 | Workspace selection (`WorkspaceId`) | ✅ (`anthropic-workspace-id` on every request) |
 | Health check (`HealthCheckAsync`) | ✅ (1-token probe against the default model) |
 | Embeddings (`EmbedAsync`) | ❌ — Anthropic does not expose embeddings; the adapter returns `AI.InvalidRequest` so callers can fall back to a dedicated provider. |
+| Images and PDFs (`Message.Parts`) | ✅ — on a user message, after its text: an `ImagePart` (`image/jpeg`, `png`, `gif`, `webp`) as an `image` block (`base64`, or `url` without bytes), a `DocumentPart` (`application/pdf`) as a `document` block (`base64`): the model reads the PDF itself, scanned pages included. Any other part, or a part on another role, is `AI.UnsupportedContent` before any request. `ListModelsAsync` declares `InputModalities` from `capabilities.image_input` and `pdf_input`. A message without parts goes on the wire as before. |
 
 ## Out of scope (this preview)
 
 - **Provider-native tool / function calling.** `IAIProvider` is text-only; the Compendium agent layer (`Compendium.Application.StandardAgent`) implements tool use through ReAct-style prompt injection, which already works against Claude. Native `tool_use` content blocks are deferred until the abstraction grows a tools surface.
-- **Vision / image content blocks.** Same reason — `Message.Content` is `string`. Use a multimodal-aware surface (or a `data:` URI inlined in the message body) until the abstraction expands.
 - **Extended thinking** (beta-gated reasoning blocks) — deferred behind a feature flag.
 - **Computer use** — out of scope for `v1.0.0-preview`.
 - **AWS Bedrock / Vertex AI hosted Claude** — those will live in separate adapters.

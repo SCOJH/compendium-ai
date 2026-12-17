@@ -5,6 +5,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 
+using System.Diagnostics;
 using System.Text;
 using Compendium.Adapters.Anthropic.Configuration;
 using Compendium.Adapters.Anthropic.Http;
@@ -35,6 +36,12 @@ namespace Compendium.Adapters.Anthropic.Services;
 /// </remarks>
 internal sealed class AnthropicAIProvider : IAIProvider
 {
+    /// <summary>The image media types the Messages API reads.</summary>
+    private static readonly HashSet<string> ImageMediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg", "image/png", "image/gif", "image/webp",
+    };
+
     private readonly AnthropicHttpClient _httpClient;
     private readonly AnthropicOptions _options;
     private readonly ILogger<AnthropicAIProvider> _logger;
@@ -64,6 +71,12 @@ internal sealed class AnthropicAIProvider : IAIProvider
 
         _logger.LogDebug("Sending Anthropic message request to model {Model}", model);
 
+        var parts = CheckParts(request);
+        if (parts.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(parts.Error);
+        }
+
         var responseSchema = ResponseSchemaFor(request, model);
         if (responseSchema.IsFailure)
         {
@@ -86,6 +99,13 @@ internal sealed class AnthropicAIProvider : IAIProvider
         var model = string.IsNullOrWhiteSpace(request.Model) ? _options.DefaultModel : request.Model;
 
         _logger.LogDebug("Sending Anthropic streaming message request to model {Model}", model);
+
+        var parts = CheckParts(request);
+        if (parts.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(parts.Error);
+            yield break;
+        }
 
         var responseSchema = ResponseSchemaFor(request, model);
         if (responseSchema.IsFailure)
@@ -283,6 +303,9 @@ internal sealed class AnthropicAIProvider : IAIProvider
 
                     extraSystem.Append(msg.Content);
                     break;
+                case MessageRole.User when msg.Parts is { Count: > 0 } parts:
+                    messages.Add(new AnthropicMessage { Role = "user", Content = MapToBlocks(msg.Content, parts) });
+                    break;
                 case MessageRole.User:
                 case MessageRole.Tool:
                     messages.Add(new AnthropicMessage { Role = "user", Content = msg.Content ?? string.Empty });
@@ -350,6 +373,80 @@ internal sealed class AnthropicAIProvider : IAIProvider
 
         return apiRequest;
     }
+
+    /// <summary>
+    /// The parts (<see cref="Message.Parts"/>) the Messages API takes, checked before any request: on a user message, text,
+    /// an image of <see cref="ImageMediaTypes"/> (bytes or URL) and a PDF (bytes). Anything else is
+    /// <c>AI.UnsupportedContent</c>, never dropped. Every Claude model reads images and PDFs.
+    /// </summary>
+    private static Result CheckParts(CompletionRequest request)
+    {
+        foreach (var msg in request.Messages ?? Enumerable.Empty<Message>())
+        {
+            if (msg.Parts is not { Count: > 0 } parts)
+            {
+                continue;
+            }
+
+            if (msg.Role != MessageRole.User)
+            {
+                return Result.Failure(AIErrors.UnsupportedContent(
+                    $"Anthropic takes images and documents in a user message only, not in a {msg.Role.ToString().ToLowerInvariant()} message."));
+            }
+
+            foreach (var part in parts)
+            {
+                var supported = part switch
+                {
+                    TextPart => true,
+                    ImagePart image => ImageMediaTypes.Contains(image.MediaType) && (image.Bytes is not null || image.Url is not null),
+                    DocumentPart document => string.Equals(document.MediaType, DocumentPart.Pdf, StringComparison.OrdinalIgnoreCase),
+                    _ => false,
+                };
+                if (!supported)
+                {
+                    return Result.Failure(AIErrors.UnsupportedContent(
+                        $"Anthropic does not read a {ContentParts.Describe(part)} part."));
+                }
+            }
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// A user message with parts as Messages API blocks: the text first when not empty, then each part — <c>text</c>,
+    /// <c>image</c> (base64, or url without bytes), <c>document</c> (base64 PDF), as the Messages API documents them.
+    /// </summary>
+    private static List<AnthropicInputBlock> MapToBlocks(string? content, IReadOnlyList<ContentPart> parts)
+    {
+        var blocks = new List<AnthropicInputBlock>(parts.Count + 1);
+        if (!string.IsNullOrEmpty(content))
+        {
+            blocks.Add(new AnthropicInputBlock { Type = "text", Text = content });
+        }
+
+        foreach (var part in parts)
+        {
+            blocks.Add(part switch
+            {
+                ImagePart { Bytes: { } bytes } image => new AnthropicInputBlock { Type = "image", Source = Base64(image.MediaType, bytes) },
+                ImagePart image => new AnthropicInputBlock { Type = "image", Source = new AnthropicSource { Type = "url", Url = image.Url!.AbsoluteUri } },
+                DocumentPart document => new AnthropicInputBlock { Type = "document", Source = Base64(DocumentPart.Pdf, document.Bytes) },
+                TextPart text => new AnthropicInputBlock { Type = "text", Text = text.Text },
+                _ => throw new UnreachableException($"CheckParts lets no {part.GetType().Name} through."),
+            });
+        }
+
+        return blocks;
+    }
+
+    private static AnthropicSource Base64(string mediaType, ReadOnlyMemory<byte> bytes) => new()
+    {
+        Type = "base64",
+        MediaType = mediaType.ToLowerInvariant(),
+        Data = Convert.ToBase64String(bytes.Span),
+    };
 
     /// <summary>
     /// The <see cref="CompletionRequest.ResponseSchema"/> this adapter sends for <paramref name="model"/>, parsed once before
@@ -458,10 +555,36 @@ internal sealed class AnthropicAIProvider : IAIProvider
             SupportsTools = true,
             SupportsEmbeddings = false,
             SupportsVision = info.Capabilities?.ImageInput?.Supported ?? false,
+            InputModalities = InputModalitiesOf(info.Capabilities),
             PricingInputPerMillion = null,
             PricingOutputPerMillion = null,
             Metadata = metadata.Count == 0 ? null : metadata,
         };
+    }
+
+    /// <summary>
+    /// What a <c>ModelInfo</c> says the model reads: text, and images and PDFs by <c>image_input</c> and
+    /// <c>pdf_input</c>. Without <c>capabilities</c> the model says nothing, and nothing is declared.
+    /// </summary>
+    private static Modalities? InputModalitiesOf(AnthropicModelCapabilities? capabilities)
+    {
+        if (capabilities is null)
+        {
+            return null;
+        }
+
+        var modalities = Modalities.Text;
+        if (capabilities.ImageInput?.Supported == true)
+        {
+            modalities |= Modalities.Image;
+        }
+
+        if (capabilities.PdfInput?.Supported == true)
+        {
+            modalities |= Modalities.Pdf;
+        }
+
+        return modalities;
     }
 
     private static FinishReason MapStopReason(string? reason) => reason switch

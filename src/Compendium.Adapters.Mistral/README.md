@@ -261,6 +261,28 @@ var result = await provider.CompleteAsync(request);
 
 `WithImages(...)` promotes the **last user message** into a Pixtral-style multimodal content-parts array (`[{type:"text", text}, {type:"image_url", image_url:{url}}]`). If no user message exists, a fresh one is appended.
 
+### Images and PDFs (`Message.Parts`)
+
+```csharp
+var request = new CompletionRequest
+{
+    Model = "mistral-medium-latest",
+    Messages = new List<Message>
+    {
+        Message.User("What does this invoice say?", new DocumentPart(DocumentPart.Pdf, pdfBytes)),
+        Message.User("And this photo?", ImagePart.FromBytes("image/png", pngBytes)),
+    }
+};
+```
+
+The portable parts of `Compendium.Abstractions.AI`, on a user message, after its text: an `ImagePart` (`image/jpeg`,
+`png`, `gif`, `webp`) goes as an `image_url` chunk (a `data:` URI of its bytes, or its URL), a `DocumentPart`
+(`application/pdf`) as a `document_url` chunk holding a `data:application/pdf;base64,` URI, which every Mistral chat model
+reads (Document QnA). An image for a model known to read none (Codestral, Mistral NeMo, the 2024 Large and Small, a GLM…),
+any other part, or a part on another role is `AI.UnsupportedContent` before any request: a part is never dropped.
+`ListModelsAsync` declares `InputModalities` from the model's `capabilities` (`vision` → image, `completion_chat` → PDF).
+`WithImages(...)` still works; its images follow the parts. A message without parts goes on the wire as before.
+
 ### Cancellation
 
 Every async surface accepts a `CancellationToken`. The adapter:

@@ -5,6 +5,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 
+using System.Diagnostics;
 using Compendium.Abstractions.AI.Agents.Models;
 using Compendium.Adapters.Mistral.Configuration;
 using Compendium.Adapters.Mistral.Http;
@@ -58,6 +59,25 @@ internal sealed class MistralAIProvider : IAIProvider
         "pixtral-12b-latest"
     };
 
+    /// <summary>The image media types Mistral's vision models read.</summary>
+    private static readonly HashSet<string> ImageMediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg", "image/png", "image/gif", "image/webp"
+    };
+
+    /// <summary>
+    /// Models, by id prefix, that read no image, from Mistral's model cards (read 2026-12-16): the request refuses an
+    /// image for them before it is sent. Any other model is taken to read images, as Mistral's current chat models do;
+    /// <c>GET /v1/models</c> says it model by model (<see cref="MapToAIModel"/>). A GLM reads text only.
+    /// </summary>
+    private static readonly string[] TextOnlyModelPrefixes =
+    {
+        "codestral", "open-mistral-7b", "open-mixtral", "open-mistral-nemo", "mistral-nemo", "mistral-tiny", "mistral-saba",
+        "voxtral", "mistral-large-2407", "mistral-large-2411", "mistral-small-2402", "mistral-small-2409",
+        "mistral-small-2501", "ministral-3b-2410", "ministral-8b-2410", "magistral-small-2506", "magistral-medium-2506",
+        "magistral-small-2507", "magistral-medium-2507"
+    };
+
     private static readonly HashSet<string> KnownCodeModels = new(StringComparer.OrdinalIgnoreCase)
     {
         "codestral-latest",
@@ -103,6 +123,12 @@ internal sealed class MistralAIProvider : IAIProvider
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         _logger.LogDebug("Sending Mistral chat completion to model {Model}", model);
 
+        var parts = CheckParts(request, model);
+        if (parts.IsFailure)
+        {
+            return Result.Failure<CompletionResponse>(parts.Error);
+        }
+
         var responseSchema = ResponseSchemaFor(request, model);
         if (responseSchema.IsFailure)
         {
@@ -129,6 +155,13 @@ internal sealed class MistralAIProvider : IAIProvider
     {
         var model = string.IsNullOrEmpty(request.Model) ? _options.DefaultModel : request.Model;
         _logger.LogDebug("Sending Mistral streaming chat completion to model {Model}", model);
+
+        var parts = CheckParts(request, model);
+        if (parts.IsFailure)
+        {
+            yield return Result.Failure<CompletionChunk>(parts.Error);
+            yield break;
+        }
 
         var responseSchema = ResponseSchemaFor(request, model);
         if (responseSchema.IsFailure)
@@ -360,7 +393,9 @@ internal sealed class MistralAIProvider : IAIProvider
         var apiMessage = new MistralChatMessage
         {
             Role = msg.Role.ToString().ToLowerInvariant(),
-            Content = msg.Content,
+            Content = msg.Role == MessageRole.User && msg.Parts is { Count: > 0 } parts
+                ? MapToChunks(msg.Content, parts)
+                : msg.Content,
             Name = msg.Name
         };
 
@@ -397,6 +432,92 @@ internal sealed class MistralAIProvider : IAIProvider
     }
 
     /// <summary>
+    /// The parts (<see cref="Message.Parts"/>) Mistral takes, checked before any request: on a user message, text, an
+    /// image of <see cref="ImageMediaTypes"/> for a model that reads images (<see cref="ReadsImages"/>), and a PDF, which
+    /// every chat model reads through <c>document_url</c>. Anything else is <c>AI.UnsupportedContent</c>, never dropped.
+    /// </summary>
+    private static Result CheckParts(CompletionRequest request, string model)
+    {
+        foreach (var msg in request.Messages)
+        {
+            if (msg.Parts is not { Count: > 0 } parts)
+            {
+                continue;
+            }
+
+            if (msg.Role != MessageRole.User)
+            {
+                return Result.Failure(AIErrors.UnsupportedContent(
+                    $"Mistral takes images and documents in a user message only, not in a {msg.Role.ToString().ToLowerInvariant()} message."));
+            }
+
+            foreach (var part in parts)
+            {
+                var supported = part switch
+                {
+                    TextPart => true,
+                    ImagePart image => ImageMediaTypes.Contains(image.MediaType)
+                        && (image.Bytes is not null || image.Url is not null)
+                        && ReadsImages(model),
+                    DocumentPart document => string.Equals(document.MediaType, DocumentPart.Pdf, StringComparison.OrdinalIgnoreCase),
+                    _ => false
+                };
+                if (!supported)
+                {
+                    return Result.Failure(AIErrors.UnsupportedContent(
+                        $"Mistral model {model} does not read a {ContentParts.Describe(part)} part."));
+                }
+            }
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>Whether <paramref name="model"/> reads images: not a GLM, nor one of <see cref="TextOnlyModelPrefixes"/>.</summary>
+    private static bool ReadsImages(string model) =>
+        GlmDialect.Recognise(model) is null
+        && !TextOnlyModelPrefixes.Any(prefix => model.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A user message with parts as Mistral content chunks: the text first when not empty, then each part — <c>text</c>,
+    /// <c>image_url</c> (a data URI of the bytes, or the URL), <c>document_url</c> (a data URI of the PDF), as Mistral's
+    /// chat completions document them.
+    /// </summary>
+    private static List<MistralContentPart> MapToChunks(string? content, IReadOnlyList<ContentPart> parts)
+    {
+        var chunks = new List<MistralContentPart>(parts.Count + 1);
+        if (!string.IsNullOrEmpty(content))
+        {
+            chunks.Add(new MistralContentPart { Type = "text", Text = content });
+        }
+
+        foreach (var part in parts)
+        {
+            chunks.Add(part switch
+            {
+                ImagePart { Bytes: { } bytes } image => new MistralContentPart
+                {
+                    Type = "image_url",
+                    ImageUrl = new MistralImageUrl { Url = DataUri(image.MediaType, bytes) }
+                },
+                ImagePart image => new MistralContentPart
+                {
+                    Type = "image_url",
+                    ImageUrl = new MistralImageUrl { Url = image.Url!.AbsoluteUri }
+                },
+                DocumentPart document => new MistralContentPart { Type = "document_url", DocumentUrl = DataUri(DocumentPart.Pdf, document.Bytes) },
+                TextPart text => new MistralContentPart { Type = "text", Text = text.Text },
+                _ => throw new UnreachableException($"CheckParts lets no {part.GetType().Name} through.")
+            });
+        }
+
+        return chunks;
+    }
+
+    private static string DataUri(string mediaType, ReadOnlyMemory<byte> bytes) =>
+        $"data:{mediaType.ToLowerInvariant()};base64,{Convert.ToBase64String(bytes.Span)}";
+
+    /// <summary>
     /// Pixtral-style vision: if the caller attached image URLs via <see cref="MistralVisionExtensions.WithImages"/>,
     /// promote the LAST user message to multimodal content (a list of text + image_url parts).
     /// </summary>
@@ -431,7 +552,8 @@ internal sealed class MistralAIProvider : IAIProvider
             messages.Add(target);
         }
 
-        var parts = new List<MistralContentPart>();
+        // A message that carries Message.Parts already has its chunks: the images follow them.
+        var parts = target.Content as List<MistralContentPart> ?? new List<MistralContentPart>();
         if (target.Content is string text && !string.IsNullOrEmpty(text))
         {
             parts.Add(new MistralContentPart { Type = "text", Text = text });
@@ -838,7 +960,8 @@ internal sealed class MistralAIProvider : IAIProvider
             || model.Id.Contains("embed", StringComparison.OrdinalIgnoreCase);
         var supportsChat = !supportsEmbeddings;
         var supportsVision = KnownVisionModels.Contains(model.Id)
-            || model.Id.Contains("pixtral", StringComparison.OrdinalIgnoreCase);
+            || model.Id.Contains("pixtral", StringComparison.OrdinalIgnoreCase)
+            || model.Capabilities?.Vision == true;
         var supportsCode = KnownCodeModels.Contains(model.Id)
             || model.Id.Contains("codestral", StringComparison.OrdinalIgnoreCase);
 
@@ -850,6 +973,7 @@ internal sealed class MistralAIProvider : IAIProvider
             SupportsStreaming = supportsChat,
             SupportsEmbeddings = supportsEmbeddings,
             SupportsVision = supportsVision,
+            InputModalities = InputModalitiesOf(model.Capabilities),
             SupportsTools = supportsChat,
             Metadata = supportsCode
                 ? new Dictionary<string, object> { ["specialty"] = "code" }
@@ -858,5 +982,31 @@ internal sealed class MistralAIProvider : IAIProvider
 
         // A GLM gets what its family knows (context window, output limit, that it always reasons); the others, nothing.
         return GlmDialect.Recognise(model.Id) is { } glm ? GlmDialect.Describe(listed, glm) : listed;
+    }
+
+    /// <summary>
+    /// What a model of <c>GET /v1/models</c> says it reads: text; images by <c>vision</c>; PDFs by <c>completion_chat</c>,
+    /// since every chat model reads a <c>document_url</c>. Without <c>capabilities</c> the model says nothing, and nothing
+    /// is declared.
+    /// </summary>
+    private static Modalities? InputModalitiesOf(MistralModelCapabilities? capabilities)
+    {
+        if (capabilities is null)
+        {
+            return null;
+        }
+
+        var modalities = Modalities.Text;
+        if (capabilities.Vision)
+        {
+            modalities |= Modalities.Image;
+        }
+
+        if (capabilities.CompletionChat)
+        {
+            modalities |= Modalities.Pdf;
+        }
+
+        return modalities;
     }
 }
