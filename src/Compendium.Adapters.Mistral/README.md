@@ -65,7 +65,7 @@ The standard resilience pipeline (`AddStandardResilienceHandler`) is applied aut
 
 | Model | Use case |
 |---|---|
-| `mistral-large-latest` | Top-tier reasoning, default chat model |
+| `mistral-large-latest` | Mistral Large 4, default chat model — always reasons; see below |
 | `mistral-small-latest` | Cheap reasoning, integration tests |
 | `mistral-medium-latest` | Balanced cost/quality |
 | `open-mistral-7b`, `open-mixtral-8x7b` | Open-weight tiers |
@@ -90,7 +90,17 @@ OpenRouter adapters — [`docs/adr/0001-glm-dialect.md`](../../docs/adr/0001-glm
   32 768 for `xhigh` or when no effort is sent;
 - `ListModelsAsync` fills their context window (1M), output limit (128K) and `Metadata["reasoning"] = "always"`.
 
-Every other model is sent and read exactly as before.
+### Mistral Large 4 (`mistral-large-latest`, `mistral-large-4…`)
+
+Mistral Large 4 reasons in every turn, at `high` when no `reasoning_effort` is sent, and its reasoning counts against
+`max_tokens`:
+
+- `max_tokens` gets room for the reasoning on top of the answer's: the caller's `BudgetTokens`, else 16 384. The effort
+  sent is the same as for any model (`high` when `Reasoning` is set, none otherwise);
+- its stream is read like a GLM's: the thinking goes to `ReasoningDelta` when asked for, never into the answer, and a
+  text part with no `type` is answer.
+
+Mistral Large 3 (`mistral-large-2512`) and every other model are sent and read exactly as before.
 
 ## Usage
 
@@ -117,7 +127,9 @@ await foreach (var chunk in provider.StreamCompleteAsync(request))
 }
 ```
 
-The final chunk carries `IsFinal=true`, `FinishReason`, and `Usage` (token counts).
+The final chunk carries `IsFinal=true`, `FinishReason`, and `Usage` (token counts). A `finish_reason` read as
+`FinishReason.Other` (Mistral's `error`, or a value the adapter does not know) is logged as a warning with the value
+Mistral sent.
 
 ### Codestral (code-specialised chat)
 

@@ -16,6 +16,8 @@ namespace Compendium.Adapters.Mistral.Tests.Services;
 /// <see cref="CompletionResponse"/> / <see cref="CompletionChunk"/> sequence / <see cref="AIModel"/> list read back,
 /// serialised. They cover the non-GLM shapes the GLM path touches: reasoning on and off, tools, stop sequences, a
 /// thinking stream with a text part that has no <c>type</c>, a plain stream, and the model list.
+/// The completion with tools goes to <c>mistral-small-latest</c>: <c>mistral-large-latest</c> now names Mistral Large 4,
+/// which always reasons and gets room for it (<see cref="MistralLarge4Tests"/>).
 /// </summary>
 public class MistralNonGlmGoldenTests
 {
@@ -48,7 +50,7 @@ public class MistralNonGlmGoldenTests
             """);
         var request = new CompletionRequest
         {
-            Model = "mistral-large-latest",
+            Model = "mistral-small-latest",
             SystemPrompt = "Be brief.",
             Messages = new List<Message>
             {
@@ -153,7 +155,7 @@ public class MistralNonGlmGoldenTests
     }
 
     private const string ToolsRequest =
-        """{"model":"mistral-large-latest","messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"Hi"},{"role":"assistant","content":"Yes?"},{"role":"user","content":"Find x","name":"alice"}],"temperature":0.4,"max_tokens":512,"top_p":0.9,"stop":["\u003C/tool_call\u003E"],"stream":false,"tools":[{"type":"function","function":{"name":"search","description":"Searches.","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}],"tool_choice":"any"}""";
+        """{"model":"mistral-small-latest","messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"Hi"},{"role":"assistant","content":"Yes?"},{"role":"user","content":"Find x","name":"alice"}],"temperature":0.4,"max_tokens":512,"top_p":0.9,"stop":["\u003C/tool_call\u003E"],"stream":false,"tools":[{"type":"function","function":{"name":"search","description":"Searches.","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}],"tool_choice":"any"}""";
     // The one golden native tool calls moved: the response carries tool_calls, so it now also reads them into
     // CompletionResponse.ToolCalls, with their ids. Every other byte is the same, Metadata's mistral.tool_calls included.
     private const string ToolsResponse =

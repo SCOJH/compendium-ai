@@ -24,8 +24,15 @@ namespace Compendium.Adapters.Mistral.Services;
 /// <remarks>
 /// The GLM models Mistral serves (<c>zai-glm-5-3</c>, <c>zai-glm-latest</c>…) go through the GLM dialect
 /// (<see cref="GlmDialect"/>): their effort on GLM's scale, <c>max_tokens</c> with room for a reasoning they always do, and
-/// their content — always a list of <c>thinking</c> and <c>text</c> chunks, in a stream too — read apart. Every other model
-/// is sent and read exactly as before.
+/// their content — always a list of <c>thinking</c> and <c>text</c> chunks, in a stream too — read apart. Mistral Large 4
+/// (<c>mistral-large-latest</c>, <c>mistral-large-4…</c>: <see cref="AlwaysReasons"/>) reasons in every turn too, at
+/// <c>high</c> unless told otherwise, and its reasoning counts against <c>max_tokens</c>: it gets
+/// <see cref="AlwaysReasoningHeadroom"/> on top of the answer's room, and a text part of its stream with no <c>type</c> is
+/// answer, as in a response. Every other model is sent and read exactly as before.
+/// <para>
+/// A <c>finish_reason</c> read as <see cref="FinishReason.Other"/> (Mistral's <c>error</c>, or a value this adapter does
+/// not know) is logged with the value Mistral sent, for every model; what is returned does not change.
+/// </para>
 /// <para>
 /// Native tool calls, for every model: an assistant <see cref="Message"/> with <see cref="Message.ToolCalls"/> goes as
 /// <c>tool_calls</c>, a tool message with <see cref="Message.ToolCallId"/> as <c>tool_call_id</c> (and the called tool's
@@ -63,6 +70,14 @@ internal sealed class MistralAIProvider : IAIProvider
     // follows. GLM 5.2's high / xhigh are in the enum and unchanged.
     private const bool GlmHostTakesMax = false;
 
+    /// <summary>
+    /// Room for the reasoning of a model that always reasons (<see cref="AlwaysReasons"/>), on top of the answer's
+    /// <c>max_tokens</c>, when the caller sets no <see cref="ReasoningOptions.BudgetTokens"/>: the room GLM gets at
+    /// <c>high</c>, the effort Mistral Large 4 takes when none is sent. Without it the reasoning took the whole room and the
+    /// turn ended on <c>length</c> with no answer.
+    /// </summary>
+    internal const int AlwaysReasoningHeadroom = 16_384;
+
     private readonly MistralHttpClient _httpClient;
     private readonly MistralOptions _options;
     private readonly ILogger<MistralAIProvider> _logger;
@@ -98,7 +113,12 @@ internal sealed class MistralAIProvider : IAIProvider
         var apiRequest = MapToApiRequest(request, model, stream: false, glm, responseSchema.Value);
         var result = await _httpClient.CreateChatCompletionAsync(apiRequest, cancellationToken);
         return result.Match(
-            r => Result.Success(MapToCompletionResponse(r, request.Reasoning, glm is not null)),
+            r =>
+            {
+                var response = MapToCompletionResponse(r, request.Reasoning, glm is not null);
+                WarnIfOther(response.FinishReason, r.Choices.FirstOrDefault()?.FinishReason, model);
+                return Result.Success(response);
+            },
             error => Result.Failure<CompletionResponse>(error));
     }
 
@@ -143,7 +163,7 @@ internal sealed class MistralAIProvider : IAIProvider
             CompletionChunk completionChunk;
             if (glm is null)
             {
-                completionChunk = MapToCompletionChunk(chunk.Value, index++, request.Reasoning is { IncludeReasoning: true });
+                completionChunk = MapToCompletionChunk(chunk.Value, index++, request.Reasoning is { IncludeReasoning: true }, AlwaysReasons(model));
             }
             else if (MapToGlmChunk(chunk.Value, index, request.Reasoning) is { } glmChunk)
             {
@@ -159,6 +179,7 @@ internal sealed class MistralAIProvider : IAIProvider
             if (completionChunk.IsFinal)
             {
                 completionChunk = completionChunk with { ToolCalls = toolCalls.Build(streamId) };
+                WarnIfOther(completionChunk.FinishReason, chunk.Value.Choices.FirstOrDefault()?.FinishReason, model);
             }
 
             yield return Result.Success(completionChunk);
@@ -307,7 +328,7 @@ internal sealed class MistralAIProvider : IAIProvider
             Messages = messages,
             Temperature = request.Temperature ?? CompletionRequest.FallbackTemperature,
             MaxTokens = glm is null
-                ? request.MaxTokens ?? _options.DefaultMaxTokens
+                ? (request.MaxTokens ?? _options.DefaultMaxTokens) + ReasoningHeadroom(model, request.Reasoning)
                 : GlmDialect.MaxTokens(glm, request.MaxTokens, request.Reasoning, _options.DefaultMaxTokens, GlmHostTakesMax),
             TopP = request.TopP,
             Stop = request.StopSequences?.ToList(),
@@ -675,9 +696,9 @@ internal sealed class MistralAIProvider : IAIProvider
 
     /// <summary>
     /// A streamed delta's answer text and thinking text: a string is answer, a list is split by chunk type. With
-    /// <paramref name="untypedTextIsAnswer"/> (the GLM path), a text part with no <c>type</c> is answer too, as
-    /// <see cref="MaterialiseContent"/> reads it in a response: Mistral's schema gives <c>TextChunk.type</c> the default
-    /// <c>text</c>. Left off for the other models, whose stream is read as before.
+    /// <paramref name="untypedTextIsAnswer"/> (the GLM path, and a model that always reasons), a text part with no
+    /// <c>type</c> is answer too, as <see cref="MaterialiseContent"/> reads it in a response: Mistral's schema gives
+    /// <c>TextChunk.type</c> the default <c>text</c>. Left off for the other models, whose stream is read as before.
     /// </summary>
     private static (string Content, string? Thinking) SplitDelta(JsonElement? content, bool untypedTextIsAnswer = false)
     {
@@ -725,11 +746,11 @@ internal sealed class MistralAIProvider : IAIProvider
             Latency: TimeSpan.Zero);
     }
 
-    private static CompletionChunk MapToCompletionChunk(MistralStreamChunk chunk, int index, bool surfaceReasoning)
+    private static CompletionChunk MapToCompletionChunk(MistralStreamChunk chunk, int index, bool surfaceReasoning, bool untypedTextIsAnswer)
     {
         var choice = chunk.Choices.FirstOrDefault();
         var isFinal = choice?.FinishReason != null;
-        var (content, thinking) = SplitDelta(choice?.Delta?.Content);
+        var (content, thinking) = SplitDelta(choice?.Delta?.Content, untypedTextIsAnswer);
 
         return new CompletionChunk
         {
@@ -766,6 +787,39 @@ internal sealed class MistralAIProvider : IAIProvider
             }
             : null;
         return GlmDialect.Chunk(chunk.Id, index, content, thinking, choice?.FinishReason, usage, reasoning);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="model"/> reasons in every turn whatever it is sent: Mistral Large 4, which
+    /// <c>mistral-large-latest</c> names, takes <c>low</c>, <c>medium</c> or <c>high</c> and no <c>none</c>
+    /// (https://docs.mistral.ai/inference/conversations/reasoning, read 2026-12-09). Mistral Large 3
+    /// (<c>mistral-large-2512</c>) and the other models do not.
+    /// </summary>
+    internal static bool AlwaysReasons(string? model) =>
+        model is not null
+        && (model.Equals("mistral-large-latest", StringComparison.OrdinalIgnoreCase)
+            || model.StartsWith("mistral-large-4", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The room added to <c>max_tokens</c> for <paramref name="model"/>'s reasoning: the caller's
+    /// <see cref="ReasoningOptions.BudgetTokens"/>, else <see cref="AlwaysReasoningHeadroom"/>, for a model that always
+    /// reasons; none for any other.
+    /// </summary>
+    private static int ReasoningHeadroom(string model, ReasoningOptions? reasoning) =>
+        !AlwaysReasons(model) ? 0
+        : reasoning?.BudgetTokens is int budget && budget > 0 ? budget
+        : AlwaysReasoningHeadroom;
+
+    /// <summary>
+    /// Logs the <c>finish_reason</c> Mistral sent when it reads as <see cref="FinishReason.Other"/>: past that, the caller
+    /// only knows the turn ended on something that was neither an answer, a length, a filter nor a call.
+    /// </summary>
+    private void WarnIfOther(FinishReason? read, string? sent, string model)
+    {
+        if (read == FinishReason.Other)
+        {
+            _logger.LogWarning("Mistral ended a turn of model {Model} with finish_reason {FinishReason}, read as Other", model, sent);
+        }
     }
 
     private static FinishReason MapFinishReason(string? reason) => reason?.ToLowerInvariant() switch

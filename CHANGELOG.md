@@ -149,6 +149,16 @@ follow the `v*` tags. Earlier versions are described in the generated notes of t
 
 ### Fixed
 
+- Compendium.Adapters.Mistral: Mistral Large 4 (`mistral-large-latest`, `mistral-large-4…`) reasons in every turn, at
+  `high` when no effort is sent, and its reasoning counts against `max_tokens`; it was read as a plain model. A
+  tool-enabled turn then ended on `length` with nothing read (the reasoning took the caller's whole `max_tokens`), or lost
+  the answer parts its stream writes with no `type`. It now gets 16 384 tokens of room for the reasoning on top of the
+  answer's `max_tokens` (`ReasoningOptions.BudgetTokens` when set), and a text part of its stream with no `type` is
+  answer, as in a response. The effort sent is unchanged, and so is every other model's request and reading, Mistral
+  Large 3 (`mistral-large-2512`) included.
+- Compendium.Adapters.Mistral: a `finish_reason` read as `FinishReason.Other` (Mistral's `error`, or a value the adapter
+  does not know) is now logged as a warning with the value Mistral sent, for every model, in a stream and in a response.
+  What is returned is unchanged.
 - Compendium.Adapters.Mistral: a stream whose read fails mid-way (the connection dropped: an `IOException` from the
   body) now ends with `Result.Failure(AI.StreamInterrupted)`, as Bedrock's does, instead of throwing the exception out
   of the iterator. Cancellation is unchanged. (ALF-22)
